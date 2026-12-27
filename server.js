@@ -1,0 +1,16 @@
+require('dotenv').config();
+const express = require('express'), http = require('http'), path = require('path');
+const mongoose = require('mongoose'), cookieParser = require('cookie-parser');
+const { Server } = require('socket.io');
+for (const k of ['MONGO_URI', 'JWT_SECRET', 'ADMIN_PASSWORD_HASH']) if (!process.env[k]) throw new Error(`Missing ${k} in .env`);
+const app = express(), server = http.createServer(app), io = new Server(server);
+app.set('io', io);
+app.set('trust proxy', Number(process.env.TRUST_PROXY) || 0);
+app.use(express.json({ limit: '10kb' }), cookieParser());
+app.use(express.static(path.join(__dirname, 'public')));
+app.get('/ut-control-panel-9x2', (req, res) => res.sendFile(path.join(__dirname, 'views/admin.html')));
+app.use('/api/admin', require('./adminAuth').router);
+app.use('/api', require('./identity').identify, require('./routes'));
+app.use((err, req, res, next) => { console.error(err); res.status(err.status || 500).json({ error: 'Something went wrong.' }); });
+require('./socket')(io);
+mongoose.connect(process.env.MONGO_URI).then(() => server.listen(process.env.PORT || 3000, () => console.log('UNKNOWN THOUGHTS is running')));
