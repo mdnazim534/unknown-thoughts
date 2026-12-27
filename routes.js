@@ -23,8 +23,17 @@ router.get('/posts', async (req, res) => {
 router.post('/posts', posts, async (req, res) => {
   const content = clean(req.body?.content), err = await check(req.token, content, 1000);
   if (err) return fail(res, err);
-  await Post.create({ content, authorToken: req.token });
-  res.status(201).json({ ok: true });
+  const created = await Post.create({ content, authorToken: req.token });
+  const basePost = {
+    id: String(created._id),
+    content: created.content,
+    createdAt: created.createdAt,
+    likes: 0,
+    liked: false,
+    comments: 0
+  };
+  req.app.get('io').emit('new_post', { ...basePost, mine: false });
+  res.status(201).json({ ok: true, post: { ...basePost, mine: true } });
 });
 router.post('/posts/:id/like', actions, async (req, res) => {
   const _id = req.post._id, t = req.token;

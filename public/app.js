@@ -69,6 +69,113 @@ let page = 0;
 let room = null;
 let socket;
 let pendingRequestPost = null;
+let appReady = false;
+let feedLoaded = false;
+let lastBaseView = 'home';
+let isApplyingRoute = false;
+
+function parseHash() {
+  const raw = (window.location.hash || '').replace(/^#/, '').trim();
+  if (!raw || raw === 'home') return { view: 'home' };
+  if (raw === 'explore') return { view: 'explore' };
+  if (raw === 'share') return { view: 'share' };
+  if (raw === 'requests') return { view: 'requests' };
+  const chatMatch = raw.match(/^chat\/([a-f0-9]{24})$/i);
+  if (chatMatch) return { view: 'chat', roomId: chatMatch[1] };
+  return { view: 'home' };
+}
+
+function navigate(hash, { replace = false } = {}) {
+  const target = hash.startsWith('#') ? hash : '#' + hash;
+  if (replace) {
+    if (window.location.hash !== target) {
+      history.replaceState(null, '', target);
+    }
+    applyRoute();
+    return;
+  }
+  if (window.location.hash === target) {
+    applyRoute();
+    return;
+  }
+  window.location.hash = target;
+}
+
+function closeOtherDialogs(keepSelector = null) {
+  for (const id of ['#compose', '#inbox', '#chat', '#reqDialog']) {
+    if (id === keepSelector) continue;
+    const dlg = $(id);
+    if (dlg && dlg.open) dlg.close();
+  }
+  if (keepSelector !== '#chat') setChatMenu(false);
+}
+
+function setBaseView(view, { loadIfNeeded = true } = {}) {
+  const isFeed = view === 'explore';
+  lastBaseView = isFeed ? 'explore' : 'home';
+  $('#home').hidden = isFeed;
+  $('#feed').hidden = !isFeed;
+  if (isFeed && loadIfNeeded && !feedLoaded) {
+    load().catch(e => toast(e.message, true));
+  }
+}
+
+function applyRoute() {
+  const route = parseHash();
+  isApplyingRoute = true;
+  try {
+    if (route.view === 'home') {
+      closeOtherDialogs();
+      setBaseView('home', { loadIfNeeded: false });
+    } else if (route.view === 'explore') {
+      closeOtherDialogs();
+      setBaseView('explore', { loadIfNeeded: appReady });
+    } else if (route.view === 'share') {
+      closeOtherDialogs('#compose');
+      setBaseView(lastBaseView, { loadIfNeeded: appReady });
+      if (!$('#compose').open) {
+        $('#compose').showModal();
+        setTimeout(() => $('#content').focus(), 40);
+      }
+    } else if (route.view === 'requests') {
+      closeOtherDialogs('#inbox');
+      setBaseView(lastBaseView, { loadIfNeeded: appReady });
+      if (appReady) {
+        inbox()
+          .then(() => {
+            if (parseHash().view === 'requests' && !$('#inbox').open) {
+              $('#inbox').showModal();
+            }
+          })
+          .catch(e => toast(e.message, true));
+      }
+    } else if (route.view === 'chat') {
+      closeOtherDialogs('#chat');
+      setBaseView(lastBaseView, { loadIfNeeded: appReady });
+      if (appReady && socket) {
+        if (!$('#chat').open || room !== route.roomId) {
+          openChatModal(route.roomId);
+        }
+      }
+    }
+  } finally {
+    isApplyingRoute = false;
+  }
+}
+
+function prependPost(post, { replaceIfExists = false } = {}) {
+  const listEl = $('#list');
+  const id = String(post.id);
+  const existing = listEl.querySelector(`article[data-post-id="${CSS.escape(id)}"]`);
+  if (existing) {
+    if (replaceIfExists) existing.replaceWith(card(post));
+    return false;
+  }
+  const empty = listEl.querySelector('.empty-state');
+  if (empty) empty.remove();
+  listEl.prepend(card(post));
+  return true;
+}
 
 async function api(url, body, method = body ? 'POST' : 'GET') {
   const res = await fetch('/api' + url, {
@@ -93,6 +200,7 @@ function openRequestModal(post) {
 
 function card(p) {
   const a = el('article', '', 'post-card');
+  a.dataset.postId = String(p.id);
   const meta = el('div', '', 'post-meta');
   meta.append(
     el('span', '?', 'post-avatar'),
@@ -188,18 +296,18 @@ async function load(reset = true) {
   page = reset ? 0 : page + 1;
   const list = await api(`/posts?sort=${sort}&page=${page}`);
   if (reset) $('#list').replaceChildren();
-  $('#list').append(...list.map(card));
+  for (const p of list) {
+    const existing = $('#list').querySelector(`article[data-post-id="${CSS.escape(String(p.id))}"]`);
+    if (!existing) $('#list').append(card(p));
+  }
   if (reset && !list.length) {
     $('#list').append(el('article', 'No thoughts here yet. Share the first one.', 'empty-state'));
   }
   $('#more').hidden = list.length < 20;
+  feedLoaded = true;
 }
 
-const show = feed => {
-  $('#home').hidden = feed;
-  $('#feed').hidden = !feed;
-  if (feed) load().catch(e => toast(e.message, true));
-};
+const show = feed => navigate(feed ? '#explore' : '#home');
 
 async function inbox() {
   const d = await api('/inbox');
@@ -272,13 +380,23 @@ function bubble(m) {
 }
 
 function openChat(id) {
+  navigate(`#chat/${id}`);
+}
+
+function openChatModal(id) {
   room = id;
   setChatMenu(false);
   $('#log').replaceChildren();
-  $('#inbox').close();
-  $('#chat').showModal();
+  if ($('#inbox').open) $('#inbox').close();
+  if (!$('#chat').open) $('#chat').showModal();
   socket.emit('history', { roomId: id }, r => {
-    if (r.error) return toast(r.error, true);
+    if (r.error) {
+      toast(r.error, true);
+      if (parseHash().view === 'chat' && parseHash().roomId === id) {
+        navigate('#requests', { replace: true });
+      }
+      return;
+    }
     if (!r.messages.length) {
       $('#log').append(el('div', 'Say hello to Unknown.', 'chat-empty-hint'));
     } else {
@@ -297,10 +415,15 @@ $('#chat').addEventListener('click', e => {
   if (!e.target.closest('.chat-menu-wrap')) setChatMenu(false);
 });
 
-$('#chat').addEventListener('close', () => setChatMenu(false));
+$('#chat').addEventListener('close', () => {
+  setChatMenu(false);
+  if (parseHash().view === 'chat' && parseHash().roomId === room) {
+    navigate('#requests');
+  }
+});
 $('#chatBack').onclick = () => {
   setChatMenu(false);
-  $('#chat').close();
+  navigate('#requests');
 };
 
 $('#chatForm').onsubmit = e => {
@@ -367,15 +490,18 @@ async function warnings() {
 }
 
 $('#warning').oncancel = e => e.preventDefault();
-document.querySelectorAll('.share').forEach(b => b.onclick = () => {
-  $('#compose').showModal();
-  setTimeout(() => $('#content').focus(), 40);
+$('#compose').addEventListener('close', () => {
+  if (parseHash().view === 'share') navigate('#' + lastBaseView);
 });
+$('#inbox').addEventListener('close', () => {
+  if (parseHash().view === 'requests') navigate('#' + lastBaseView);
+});
+document.querySelectorAll('.share').forEach(b => b.onclick = () => navigate('#share'));
 document.querySelectorAll('.close').forEach(b => b.onclick = () => b.closest('dialog').close());
 document.querySelectorAll('[data-sort]').forEach(b => b.onclick = () => {
   sort = b.dataset.sort;
   document.querySelectorAll('[data-sort]').forEach(x => x.classList.toggle('on', x === b));
-  load().catch(e => toast(e.message, true));
+  load(true).catch(e => toast(e.message, true));
 });
 
 $('#explore').onclick = () => show(true);
@@ -388,12 +514,21 @@ $('#send').onclick = async () => {
   const sendBtn = $('#send');
   sendBtn.disabled = true;
   try {
-    await api('/posts', { content: $('#content').value });
+    const r = await api('/posts', { content: $('#content').value });
     $('#content').value = '';
     $('#count').textContent = '0 / 1000';
-    $('#compose').close();
     toast('Your thought is now live.');
-    show(true);
+    const wasNewFeedLoaded = feedLoaded && sort === 'new';
+    sort = 'new';
+    document.querySelectorAll('[data-sort]').forEach(x => x.classList.toggle('on', x.dataset.sort === 'new'));
+    if (wasNewFeedLoaded) {
+      if (r.post) prependPost(r.post, { replaceIfExists: true });
+      navigate('#explore');
+    } else {
+      await load(true);
+      if (r.post) prependPost(r.post, { replaceIfExists: true });
+      navigate('#explore');
+    }
   } catch (e) {
     toast(e.message, true);
   } finally {
@@ -401,7 +536,16 @@ $('#send').onclick = async () => {
   }
 };
 
+window.addEventListener('hashchange', applyRoute);
+$('#inboxBtn').onclick = () => navigate('#requests');
+
 wireMascotFallbacks();
+
+// Apply initial hash immediately so refreshing on #explore never flashes Home
+if (!window.location.hash) {
+  history.replaceState(null, '', '#home');
+}
+applyRoute();
 
 (async () => {
   try {
@@ -412,26 +556,26 @@ wireMascotFallbacks();
       $('#inboxBtn').classList.add('dot');
       if ($('#inbox').open) inbox().catch(() => {});
     });
+    socket.on('new_post', post => {
+      if (!post || !post.id || !feedLoaded) return;
+      if (sort === 'new') {
+        prependPost(post, { replaceIfExists: false });
+      }
+    });
     socket.on('message', m => {
       if (m.roomId === room && $('#chat').open) bubble(m);
       else if (!m.mine) $('#inboxBtn').classList.add('dot');
     });
     socket.on('ended', id => {
       if (id === room && $('#chat').open) {
-        $('#chat').close();
         toast('This chat has ended.');
+        navigate('#requests', { replace: true });
       }
       if ($('#inbox').open) inbox().catch(() => {});
     });
-    $('#inboxBtn').onclick = async () => {
-      try {
-        await inbox();
-        $('#inbox').showModal();
-      } catch (e) {
-        toast(e.message, true);
-      }
-    };
-    await inbox();
+    appReady = true;
+    applyRoute();
+    if (parseHash().view !== 'requests') await inbox();
     await warnings();
   } catch (e) {
     toast('Unable to connect right now. Please refresh.', true);
