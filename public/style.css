@@ -168,7 +168,7 @@ button:disabled {
   object-fit: cover;
   display: block;
   padding: 0;
-  transform: scale(1.2); /* কম/বেশি করতে 1.4 বা 1.8 দিয়ে দেখতে পারেন */
+  transform: scale(1.1); /* কম/বেশি করতে 1.4 বা 1.8 দিয়ে দেখতে পারেন */
 }
 
 .mascot-sm {
@@ -180,7 +180,7 @@ button:disabled {
 
 .mascot-sm img {
   padding: 0;
-  transform: scale(1.2);
+  transform: scale(1.1);
 }
 /* Home Page & Hero Card */
 #home {
