@@ -146,11 +146,10 @@ button:disabled {
   border: 2px solid var(--bg);
   box-shadow: 0 0 10px var(--a);
 }
-
 /* Mascot Badge */
 .mascot-badge {
-  width: 66px;
-  height: 66px;
+  width: 75px; 
+  height: 75px;
   border-radius: 50%;
   border: 2px solid rgba(140, 179, 29, 0.72);
   background: radial-gradient(circle at 30% 25%, rgba(140, 179, 29, 0.16), rgba(10, 12, 9, 0.92));
@@ -168,24 +167,21 @@ button:disabled {
   height: 100%;
   object-fit: cover;
   display: block;
-}
-
-.mascot-badge img {
-  padding: 5px;
-  object-fit: contain;
+  padding: 0;
+  transform: scale(1.65); /* কম/বেশি করতে 1.4 বা 1.8 দিয়ে দেখতে পারেন */
 }
 
 .mascot-sm {
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border-width: 1.5px;
   box-shadow: 0 0 12px rgba(140, 179, 29, 0.2);
 }
 
 .mascot-sm img {
-  padding: 3px;
+  padding: 0;
+  transform: scale(1.65);
 }
-
 /* Home Page & Hero Card */
 #home {
   min-height: 100vh;
