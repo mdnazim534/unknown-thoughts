@@ -74,14 +74,31 @@ router.post('/posts/:id/request', actions, async (req, res) => {
 });
 router.get('/inbox', async (req, res) => {
   const requests = await Req.find({ toToken: req.token, status: 'pending' }).populate({ path: 'postId', model: Post, select: 'content' }).sort({ createdAt: -1 }).lean();
-  const chats = await ChatRoom.find({ participants: req.token, ended: false }).sort({ createdAt: -1 }).lean();
+  const chats = await ChatRoom.find({ participants: req.token, ended: false }).sort({ lastMessageAt: -1, createdAt: -1 }).lean();
+  const sortedChats = chats
+    .map(c => ({
+      id: c._id,
+      createdAt: c.createdAt,
+      lastMessageAt: c.lastMessageAt || c.createdAt,
+      lastMessagePreview: c.lastMessagePreview || '',
+      unread: Array.isArray(c.unreadBy) && c.unreadBy.includes(req.token)
+    }))
+    .sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime());
   res.json({ requests: requests.map(r => ({
       id: r._id,
       excerpt: r.postId?.content.slice(0, 80) ?? 'Removed thought',
       introMessage: r.introMessage || '',
       createdAt: r.createdAt
     })),
-    chats: chats.map(c => ({ id: c._id, createdAt: c.createdAt })) });
+    chats: sortedChats });
+});
+router.post('/chats/:roomId/read', async (req, res) => {
+  if (!isValidObjectId(req.params.roomId)) return fail(res, 'Invalid chat id.');
+  await ChatRoom.updateOne(
+    { _id: req.params.roomId, participants: req.token },
+    { $pull: { unreadBy: req.token } }
+  );
+  res.json({ ok: true });
 });
 router.post('/requests/:rid/:action', actions, async (req, res) => {
   const { rid, action } = req.params;

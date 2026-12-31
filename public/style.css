@@ -708,6 +708,19 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-row-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-row-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
 
 .chat-row-name {
@@ -717,8 +730,59 @@ dialog::backdrop {
 }
 
 .chat-row-meta {
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   color: var(--g);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 280px;
+}
+
+.chat-row-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.chat-row-btn.unread {
+  background: rgba(140, 179, 29, 0.14);
+  border-color: rgba(140, 179, 29, 0.72);
+  box-shadow: 0 0 16px rgba(140, 179, 29, 0.24), inset 0 0 0 1px rgba(140, 179, 29, 0.18);
+}
+
+.chat-row-btn.unread:hover {
+  background: rgba(140, 179, 29, 0.22);
+  border-color: var(--a);
+  box-shadow: 0 0 22px rgba(140, 179, 29, 0.34);
+}
+
+.chat-row-meta.unread {
+  color: #c7ea62;
+  font-weight: 600;
+}
+
+.unread-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--a);
+  box-shadow: 0 0 9px var(--a);
+  flex-shrink: 0;
+}
+
+.unread-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--a);
+  color: var(--bg);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 
 /* Modern 1-on-1 Chat UI */

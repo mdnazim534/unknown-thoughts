@@ -9,7 +9,14 @@ module.exports = {
   MessageRequest: make('MessageRequest', { fromToken: S, toToken: { type: S, index: true }, postId: Id,
     introMessage: { type: S, maxlength: 300, default: '' },
     status: { type: S, enum: ['pending', 'accepted', 'deleted'], default: 'pending' } }),
-  ChatRoom: make('ChatRoom', { participants: [S], isBlocked: { type: Boolean, default: false }, ended: { type: Boolean, default: false } }),
+  ChatRoom: make('ChatRoom', {
+    participants: [S],
+    isBlocked: { type: Boolean, default: false },
+    ended: { type: Boolean, default: false },
+    lastMessageAt: { type: Date, default: null, index: true },
+    lastMessagePreview: { type: S, default: '', maxlength: 80 },
+    unreadBy: { type: [S], default: [] }
+  }),
   Message: make('Message', { roomId: { type: Id, index: true }, senderToken: S, text: { type: S, maxlength: 1000 } }),
   Warning: make('Warning', { targetToken: { type: S, index: true }, message: S, isRead: { type: Boolean, default: false } }),
   Ban: make('Ban', { targetToken: { type: S, index: true }, bannedUntil: Date, reason: S }),

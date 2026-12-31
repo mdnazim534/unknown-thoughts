@@ -139,6 +139,8 @@ router.get('/stats', async (req, res) => {
 router.get('/posts', async (req, res) => {
   const q = ['active', 'hidden', 'flagged_for_review'].includes(req.query.filter) ? { status: req.query.filter }
     : req.query.filter === 'reported' ? { reportCount: { $gt: 0 } } : {};
+  const rawMonth = String(req.query.month || '').trim();
+  if (MONTH_RE.test(rawMonth)) q.createdAt = monthRange(rawMonth);
   const list = await Post.find(q).sort(req.query.sort === 'new' ? { createdAt: -1 } : { reportCount: -1, createdAt: -1 })
     .limit(200).select('content status reportCount createdAt').lean();
   const ids = list.map(p => p._id);

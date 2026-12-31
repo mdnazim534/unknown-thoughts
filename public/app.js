@@ -379,15 +379,29 @@ async function load(reset = true) {
 
 const show = feed => navigate(feed ? '#explore' : '#home');
 
-async function inbox() {
-  const d = await api('/inbox');
-  $('#inboxBtn').classList.toggle('dot', d.requests.length > 0);
+let pendingRequests = [];
+let activeChats = [];
+
+function sortActiveChats() {
+  activeChats.sort((a, b) =>
+    new Date(b.lastMessageAt || b.createdAt).getTime() - new Date(a.lastMessageAt || a.createdAt).getTime()
+  );
+}
+
+function syncInboxDot() {
+  const hasUnread = pendingRequests.length > 0 || activeChats.some(c => c.unread);
+  $('#inboxBtn').classList.toggle('dot', hasUnread);
+}
+
+function renderInbox() {
+  sortActiveChats();
+  syncInboxDot();
   const nodes = [el('h3', 'Message Requests', 'inbox-section-title')];
 
-  if (!d.requests.length) {
+  if (!pendingRequests.length) {
     nodes.push(el('p', 'No pending message requests.', 'inbox-empty'));
   } else {
-    for (const r of d.requests) {
+    for (const r of pendingRequests) {
       const box = el('div', '', 'req-card');
       const head = el('div', '', 'req-card-head');
       head.append(el('strong', 'Unknown'), el('small', r.createdAt ? formatTime(r.createdAt) : 'Pending'));
@@ -416,24 +430,48 @@ async function inbox() {
   }
 
   nodes.push(el('h3', 'Active Chats', 'inbox-section-title'));
-  if (!d.chats.length) {
+  if (!activeChats.length) {
     nodes.push(el('p', 'No active chats yet.', 'inbox-empty'));
   } else {
-    for (const c of d.chats) {
-      const row = el('button', '', 'chat-row-btn');
+    for (const c of activeChats) {
+      const row = el('button', '', `chat-row-btn${c.unread ? ' unread' : ''}`);
       row.type = 'button';
+      row.dataset.roomId = String(c.id);
+
       const left = el('div', '', 'chat-row-left');
       left.append(el('span', '?', 'post-avatar'));
-      const info = el('div');
-      info.append(el('div', 'Unknown', 'chat-row-name'), el('div', 'Anonymous chat', 'chat-row-meta'));
+
+      const info = el('div', '', 'chat-row-info');
+      const titleRow = el('div', '', 'chat-row-title');
+      titleRow.append(el('span', 'Unknown', 'chat-row-name'));
+      if (c.unread) {
+        titleRow.append(el('span', '', 'unread-dot'));
+      }
+
+      const metaText = c.unread
+        ? (c.lastMessagePreview ? `New message: ${c.lastMessagePreview}` : 'New message')
+        : (c.lastMessagePreview || 'Anonymous chat');
+      info.append(titleRow, el('div', metaText, `chat-row-meta${c.unread ? ' unread' : ''}`));
       left.append(info);
-      row.append(left, el('small', formatTime(c.createdAt)));
+
+      const right = el('div', '', 'chat-row-right');
+      if (c.unread) right.append(el('span', 'New', 'unread-badge'));
+      right.append(el('small', formatTime(c.lastMessageAt || c.createdAt)));
+
+      row.append(left, right);
       row.onclick = () => openChat(c.id);
       nodes.push(row);
     }
   }
 
   $('#items').replaceChildren(...nodes);
+}
+
+async function inbox() {
+  const d = await api('/inbox');
+  pendingRequests = Array.isArray(d.requests) ? d.requests : [];
+  activeChats = Array.isArray(d.chats) ? d.chats : [];
+  renderInbox();
 }
 
 function setChatMenu(open) {
@@ -453,9 +491,20 @@ function openChat(id) {
   navigate(`#chat/${id}`);
 }
 
+function markChatReadLocal(id) {
+  const target = activeChats.find(c => String(c.id) === String(id));
+  if (target && target.unread) {
+    target.unread = false;
+    syncInboxDot();
+    if ($('#inbox').open) renderInbox();
+  }
+  api(`/chats/${id}/read`, {}).catch(() => {});
+}
+
 function openChatModal(id) {
   room = id;
   setChatMenu(false);
+  markChatReadLocal(id);
   $('#log').replaceChildren();
   if ($('#inbox').open) $('#inbox').close();
   if (!$('#chat').open) $('#chat').showModal();
@@ -644,15 +693,32 @@ applyRoute();
       }
     });
     socket.on('message', m => {
-      if (m.roomId === room && $('#chat').open) bubble(m);
-      else if (!m.mine) $('#inboxBtn').classList.add('dot');
+      const isActiveOpen = m.roomId === room && $('#chat').open;
+      if (isActiveOpen) {
+        bubble(m);
+        socket.emit('read', { roomId: room }, () => {});
+      }
+      const chatEntry = activeChats.find(c => String(c.id) === String(m.roomId));
+      if (chatEntry) {
+        chatEntry.lastMessageAt = m.createdAt || new Date().toISOString();
+        chatEntry.lastMessagePreview = m.preview || String(m.text || '').slice(0, 60);
+        chatEntry.unread = !m.mine && !isActiveOpen;
+        sortActiveChats();
+        syncInboxDot();
+        if ($('#inbox').open) renderInbox();
+      } else {
+        if (!m.mine && !isActiveOpen) $('#inboxBtn').classList.add('dot');
+        inbox().catch(() => {});
+      }
     });
     socket.on('ended', id => {
+      activeChats = activeChats.filter(c => String(c.id) !== String(id));
+      syncInboxDot();
       if (id === room && $('#chat').open) {
         toast('This chat has ended.');
         navigate('#requests', { replace: true });
       }
-      if ($('#inbox').open) inbox().catch(() => {});
+      if ($('#inbox').open) renderInbox();
     });
     appReady = true;
     applyRoute();
