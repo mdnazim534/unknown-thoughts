@@ -9,8 +9,17 @@ module.exports = io => {
     next(s.token ? undefined : new Error('No identity'));
   });
   const sent = new Map();
+  const online = new Map();
+  io.utOnlineCount = () => online.size;
+  io.utSocketCount = () => io.engine.clientsCount || 0;
   io.on('connection', s => {
     s.join('u:' + s.token);
+    online.set(s.token, (online.get(s.token) || 0) + 1);
+    s.on('disconnect', () => {
+      const next = (online.get(s.token) || 1) - 1;
+      if (next <= 0) online.delete(s.token);
+      else online.set(s.token, next);
+    });
     const on = (name, fn) => s.on(name, async (data, ack) => {
       const reply = typeof ack === 'function' ? ack : () => {};
       try {

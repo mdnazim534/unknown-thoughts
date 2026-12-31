@@ -120,6 +120,68 @@ function setBaseView(view, { loadIfNeeded = true } = {}) {
   }
 }
 
+let activeAnalyticsPage = null;
+let activePageStartedAt = 0;
+
+function sendAnalytics(payload, useBeacon = false) {
+  try {
+    const body = JSON.stringify(payload);
+    if (useBeacon && typeof navigator.sendBeacon === 'function') {
+      const blob = new Blob([body], { type: 'application/json' });
+      if (navigator.sendBeacon('/api/analytics/track', blob)) return;
+    }
+    fetch('/api/analytics/track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-author-token': token },
+      body,
+      keepalive: useBeacon
+    }).catch(() => {});
+  } catch {}
+}
+
+function flushTimeSpent(useBeacon = false) {
+  if (!activeAnalyticsPage || !activePageStartedAt) return;
+  const elapsed = (Date.now() - activePageStartedAt) / 1000;
+  activePageStartedAt = Date.now();
+  if (elapsed >= 1) {
+    sendAnalytics({
+      type: 'time_spent',
+      page: activeAnalyticsPage,
+      durationSeconds: Math.min(7200, Math.round(elapsed * 10) / 10)
+    }, useBeacon);
+  }
+}
+
+function trackPage(nextPage) {
+  if (!['home', 'explore', 'chat'].includes(nextPage)) return;
+  if (activeAnalyticsPage === nextPage) return;
+  if (activeAnalyticsPage && document.visibilityState !== 'hidden') {
+    flushTimeSpent(false);
+  }
+  activeAnalyticsPage = nextPage;
+  activePageStartedAt = document.visibilityState === 'hidden' ? 0 : Date.now();
+  sendAnalytics({ type: 'pageview', page: nextPage });
+}
+
+function trackClick(label) {
+  const page = activeAnalyticsPage || lastBaseView || 'home';
+  sendAnalytics({ type: 'click', page, label });
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    flushTimeSpent(true);
+    activePageStartedAt = 0;
+  } else if (activeAnalyticsPage) {
+    activePageStartedAt = Date.now();
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  flushTimeSpent(true);
+  activePageStartedAt = 0;
+});
+
 function applyRoute() {
   const route = parseHash();
   isApplyingRoute = true;
@@ -127,12 +189,15 @@ function applyRoute() {
     if (route.view === 'home') {
       closeOtherDialogs();
       setBaseView('home', { loadIfNeeded: false });
+      trackPage('home');
     } else if (route.view === 'explore') {
       closeOtherDialogs();
       setBaseView('explore', { loadIfNeeded: appReady });
+      trackPage('explore');
     } else if (route.view === 'share') {
       closeOtherDialogs('#compose');
       setBaseView(lastBaseView, { loadIfNeeded: appReady });
+      if (!activeAnalyticsPage) trackPage(lastBaseView);
       if (!$('#compose').open) {
         $('#compose').showModal();
         setTimeout(() => $('#content').focus(), 40);
@@ -140,6 +205,7 @@ function applyRoute() {
     } else if (route.view === 'requests') {
       closeOtherDialogs('#inbox');
       setBaseView(lastBaseView, { loadIfNeeded: appReady });
+      if (!activeAnalyticsPage) trackPage(lastBaseView);
       if (appReady) {
         inbox()
           .then(() => {
@@ -152,6 +218,7 @@ function applyRoute() {
     } else if (route.view === 'chat') {
       closeOtherDialogs('#chat');
       setBaseView(lastBaseView, { loadIfNeeded: appReady });
+      trackPage('chat');
       if (appReady && socket) {
         if (!$('#chat').open || room !== route.roomId) {
           openChatModal(route.roomId);
@@ -217,6 +284,7 @@ function card(p) {
     const r = await api(base + '/like', {});
     b._label.textContent = String(r.likes);
     b.classList.toggle('on', r.liked);
+    trackClick('Like');
   }, `action-btn${p.liked ? ' on' : ''}`);
   likeBtn.setAttribute('aria-label', 'Like thought');
 
@@ -248,6 +316,7 @@ function card(p) {
       if (!val) return;
       try {
         await api(base + '/comments', { content: val });
+        trackClick('Comment');
         toast('Reply posted.');
         await renderComments();
       } catch (err) {
@@ -281,6 +350,7 @@ function card(p) {
   const reportBtn = iconBtn(ICONS.flag, 'Report', async () => {
     if (!confirm('Report this thought for breaking the community rules?')) return;
     await api(base + '/report', {});
+    trackClick('Report');
     toast('Reported. Thank you for helping keep this space safe.');
   }, 'action-btn danger');
   reportBtn.setAttribute('aria-label', 'Report thought');
@@ -467,6 +537,7 @@ $('#reqSend').onclick = async () => {
   sendBtn.disabled = true;
   try {
     await api(`/posts/${pendingRequestPost.id}/request`, { introMessage });
+    trackClick('Send Request');
     $('#reqDialog').close();
     pendingRequestPost = null;
     toast('Message request sent to Unknown.');
@@ -496,7 +567,10 @@ $('#compose').addEventListener('close', () => {
 $('#inbox').addEventListener('close', () => {
   if (parseHash().view === 'requests') navigate('#' + lastBaseView);
 });
-document.querySelectorAll('.share').forEach(b => b.onclick = () => navigate('#share'));
+document.querySelectorAll('.share').forEach(b => b.onclick = () => {
+  trackClick('Share');
+  navigate('#share');
+});
 document.querySelectorAll('.close').forEach(b => b.onclick = () => b.closest('dialog').close());
 document.querySelectorAll('[data-sort]').forEach(b => b.onclick = () => {
   sort = b.dataset.sort;
@@ -504,7 +578,10 @@ document.querySelectorAll('[data-sort]').forEach(b => b.onclick = () => {
   load(true).catch(e => toast(e.message, true));
 });
 
-$('#explore').onclick = () => show(true);
+$('#explore').onclick = () => {
+  trackClick('Explore');
+  show(true);
+};
 $('#back').onclick = () => show(false);
 $('#more').onclick = () => load(false).catch(e => toast(e.message, true));
 $('#content').oninput = e => {
@@ -515,6 +592,7 @@ $('#send').onclick = async () => {
   sendBtn.disabled = true;
   try {
     const r = await api('/posts', { content: $('#content').value });
+    trackClick('Post Thought');
     $('#content').value = '';
     $('#count').textContent = '0 / 1000';
     toast('Your thought is now live.');
@@ -537,7 +615,10 @@ $('#send').onclick = async () => {
 };
 
 window.addEventListener('hashchange', applyRoute);
-$('#inboxBtn').onclick = () => navigate('#requests');
+$('#inboxBtn').onclick = () => {
+  trackClick('Requests');
+  navigate('#requests');
+};
 
 wireMascotFallbacks();
 

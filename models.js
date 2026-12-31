@@ -12,5 +12,14 @@ module.exports = {
   ChatRoom: make('ChatRoom', { participants: [S], isBlocked: { type: Boolean, default: false }, ended: { type: Boolean, default: false } }),
   Message: make('Message', { roomId: { type: Id, index: true }, senderToken: S, text: { type: S, maxlength: 1000 } }),
   Warning: make('Warning', { targetToken: { type: S, index: true }, message: S, isRead: { type: Boolean, default: false } }),
-  Ban: make('Ban', { targetToken: { type: S, index: true }, bannedUntil: Date, reason: S })
+  Ban: make('Ban', { targetToken: { type: S, index: true }, bannedUntil: Date, reason: S }),
+  AnalyticsEvent: model('AnalyticsEvent', new Schema({
+    type: { type: S, enum: ['pageview', 'click', 'time_spent'], required: true, index: true },
+    page: { type: S, enum: ['home', 'explore', 'chat'], required: true, index: true },
+    label: { type: S, default: '', maxlength: 60 },
+    durationSeconds: { type: Number, default: 0, min: 0, max: 7200 },
+    deviceHash: { type: S, index: true },
+    monthKey: { type: S, required: true, index: true },
+    createdAt: { type: Date, default: Date.now, index: true }
+  }))
 };

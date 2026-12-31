@@ -1,28 +1,869 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Panel</title><link rel="icon" type="image/png" href="/favicon.png"><link rel="stylesheet" href="/style.css"></head><body><main>
-<form id="login" class="box"><input type="password" id="pw" placeholder="Password" required><button class="primary">Sign in</button></form>
-<div id="dash" hidden><select id="filter"><option value="">All posts</option><option>active</option><option>hidden</option><option>reported</option><option value="flagged_for_review">flagged_for_review</option></select>
-<select id="sort"><option value="reports">Most reported</option><option value="new">Newest</option></select><div id="list"></div></div></main>
-<script>
-const $ = s => document.querySelector(s), el = (t, x = '', c = '') => Object.assign(document.createElement(t), { textContent: x, className: c });
-async function api(url, body) {
-  const r = await fetch('/api/admin' + url, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const d = await r.json().catch(() => ({ error: 'Too many attempts.' }));
-  if (!r.ok) throw new Error(d.error);
-  return d;
-}
-async function load() {
-  const posts = await api(`/posts?filter=${$('#filter').value}&sort=${$('#sort').value}`);
-  $('#login').hidden = true; $('#dash').hidden = false;
-  $('#list').replaceChildren(...posts.map(p => {
-    const a = el('article'), warn = el('textarea'), ban = el('select'), b = el('button', 'Delete post + send warning', 'danger');
-    warn.placeholder = 'Warning to the author (optional)';
-    ban.append(new Option('No mute', 0), new Option('Mute 24 hours', 24), new Option('Mute 7 days', 168));
-    b.onclick = async () => { if (!confirm('Delete this post?')) return; try { await api(`/posts/${p._id}/delete`, { warning: warn.value, banHours: ban.value }); await load(); } catch (e) { alert(e.message); } };
-    a.append(el('small', `${p.status}, ${p.reportCount} reports, ${new Date(p.createdAt).toLocaleString()}`), el('p', p.content, 'text'), warn, ban, b);
-    return a;
-  }));
-}
-$('#login').onsubmit = async e => { e.preventDefault(); try { await api('/login', { password: $('#pw').value }); await load(); } catch (x) { alert(x.message); } };
-$('#filter').onchange = $('#sort').onchange = load;
-load().catch(() => {});
-</script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Admin Dashboard — UNKNOWN THOUGHTS</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    body {
+      background-color: var(--bg);
+      background-image: radial-gradient(rgba(45, 63, 14, 0.35) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+
+    main.admin-wrap {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 18px 64px;
+    }
+
+    /* Login */
+    .login-shell {
+      min-height: calc(100vh - 100px);
+      display: grid;
+      place-items: center;
+    }
+
+    .login-card {
+      width: min(400px, 100%);
+      background: var(--s);
+      border: 1px solid var(--m);
+      border-radius: 22px;
+      padding: 30px 26px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .login-card h1 {
+      font: 300 1.7rem/1.15 'Fraunces', Georgia, serif;
+      color: var(--t);
+    }
+
+    .login-card p {
+      color: var(--g);
+      font-size: 0.9rem;
+    }
+
+    .login-card input {
+      margin: 4px 0 6px;
+    }
+
+    .login-card button {
+      width: 100%;
+      padding: 11px;
+    }
+
+    /* Header */
+    .admin-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      background: rgba(27, 31, 26, 0.92);
+      border: 1px solid var(--m);
+      border-radius: 20px;
+      padding: 16px 20px;
+      margin-bottom: 18px;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+
+    .brand-block h1 {
+      font: 300 1.55rem/1.1 'Fraunces', Georgia, serif;
+      color: var(--t);
+    }
+
+    .brand-block small {
+      display: block;
+      margin-top: 2px;
+      color: var(--g);
+      font-size: 0.84rem;
+    }
+
+    .header-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(140, 179, 29, 0.12);
+      border: 1px solid rgba(140, 179, 29, 0.35);
+      color: #c7ea62;
+      font-size: 0.86rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--a);
+      box-shadow: 0 0 10px var(--a);
+      animation: pulse 2s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    .header-controls select {
+      width: auto;
+      min-width: 150px;
+      margin: 0;
+      padding: 8px 12px;
+      border-radius: 999px;
+      font-size: 0.88rem;
+    }
+
+    .header-controls button {
+      padding: 8px 16px;
+      font-size: 0.88rem;
+    }
+
+    /* Summary Cards */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(162px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .kpi-card {
+      background: var(--s);
+      border: 1px solid rgba(45, 63, 14, 0.82);
+      border-radius: 18px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .kpi-card.highlight {
+      border-color: rgba(140, 179, 29, 0.5);
+      background: linear-gradient(160deg, rgba(45, 63, 14, 0.42), var(--s));
+    }
+
+    .kpi-label {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--g);
+    }
+
+    .kpi-value {
+      font-size: 1.85rem;
+      font-weight: 600;
+      line-height: 1.1;
+      color: var(--t);
+    }
+
+    .kpi-sub {
+      font-size: 0.78rem;
+      color: var(--g-dim);
+    }
+
+    /* Analytics Panels */
+    .analytics-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .panel {
+      background: var(--s);
+      border: 1px solid rgba(45, 63, 14, 0.8);
+      border-radius: 20px;
+      padding: 18px 20px;
+    }
+
+    .panel-title {
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: var(--t);
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .panel-title small {
+      font-weight: 400;
+      font-size: 0.78rem;
+      color: var(--g);
+    }
+
+    .metric-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .metric-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .metric-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 0.9rem;
+    }
+
+    .metric-name {
+      color: var(--t);
+      font-weight: 500;
+      text-transform: capitalize;
+    }
+
+    .metric-val {
+      color: #c7ea62;
+      font-weight: 600;
+      font-size: 0.86rem;
+    }
+
+    .bar-track {
+      height: 8px;
+      width: 100%;
+      background: var(--bg);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid rgba(45, 63, 14, 0.55);
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--m), var(--a));
+      transition: width 0.25s ease;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      margin-bottom: 22px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+
+    th, td {
+      padding: 10px 12px;
+      text-align: left;
+      border-bottom: 1px solid rgba(45, 63, 14, 0.45);
+      white-space: nowrap;
+    }
+
+    th {
+      color: var(--g);
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-weight: 600;
+    }
+
+    tbody tr {
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    tbody tr:hover, tbody tr.selected {
+      background: rgba(45, 63, 14, 0.42);
+    }
+
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    /* Moderation Section */
+    .mod-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 24px 0 12px;
+    }
+
+    .mod-head h2 {
+      font-size: 1.15rem;
+      font-weight: 600;
+    }
+
+    .mod-filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .mod-filters select {
+      width: auto;
+      min-width: 150px;
+      margin: 0;
+      padding: 8px 12px;
+      border-radius: 999px;
+      font-size: 0.88rem;
+    }
+
+    .admin-post {
+      background: var(--s);
+      border: 1px solid rgba(45, 63, 14, 0.78);
+      border-radius: 18px;
+      padding: 18px 20px;
+      margin: 12px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .admin-post-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.82rem;
+      color: var(--g);
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      border: 1px solid var(--m);
+      background: rgba(10, 12, 9, 0.55);
+      color: var(--t);
+    }
+
+    .pill.active { color: var(--a); border-color: rgba(140, 179, 29, 0.4); background: var(--a-soft); }
+    .pill.hidden, .pill.flagged_for_review, .pill.reported { color: #f19490; border-color: rgba(224, 93, 88, 0.4); background: var(--r-soft); }
+
+    .mod-controls {
+      display: grid;
+      grid-template-columns: 1fr auto auto;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .mod-controls textarea {
+      margin: 0;
+      min-height: 44px;
+      height: 44px;
+      resize: vertical;
+      padding: 9px 12px;
+    }
+
+    .mod-controls select {
+      width: auto;
+      margin: 0;
+      padding: 9px 12px;
+    }
+
+    .mod-controls button {
+      padding: 9px 16px;
+      font-size: 0.86rem;
+      white-space: nowrap;
+    }
+
+    .comments-toggle-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-top: 1px solid rgba(45, 63, 14, 0.48);
+      padding-top: 10px;
+    }
+
+    .comments-toggle-row button {
+      padding: 6px 14px;
+      font-size: 0.84rem;
+    }
+
+    .admin-comments {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: rgba(10, 12, 9, 0.55);
+      border: 1px solid rgba(45, 63, 14, 0.55);
+      border-radius: 14px;
+      padding: 12px;
+    }
+
+    .admin-comment-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 12px;
+      background: var(--s);
+      border: 1px solid rgba(45, 63, 14, 0.5);
+      border-radius: 12px;
+    }
+
+    .admin-comment-body {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .admin-comment-body small {
+      display: block;
+      font-size: 0.75rem;
+      color: var(--g);
+      margin-bottom: 3px;
+    }
+
+    .admin-comment-item button {
+      padding: 5px 12px;
+      font-size: 0.8rem;
+      flex-shrink: 0;
+    }
+
+    .empty-note {
+      color: var(--g);
+      font-size: 0.88rem;
+      padding: 8px 0;
+    }
+
+    .admin-toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 50;
+      background: var(--s);
+      border: 1px solid rgba(140, 179, 29, 0.55);
+      border-radius: 999px;
+      padding: 9px 18px;
+      font-size: 0.88rem;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+    }
+
+    .admin-toast.error {
+      border-color: rgba(224, 93, 88, 0.6);
+      color: #f8d4d3;
+    }
+
+    @media (max-width: 820px) {
+      .analytics-grid {
+        grid-template-columns: 1fr;
+      }
+      .mod-controls {
+        grid-template-columns: 1fr;
+      }
+      .mod-controls select,
+      .mod-controls button {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="admin-wrap">
+    <!-- Login View -->
+    <div id="loginWrap" class="login-shell">
+      <form id="login" class="login-card">
+        <h1>UNKNOWN THOUGHTS</h1>
+        <p>Admin Control Panel &amp; Anonymous Analytics</p>
+        <input type="password" id="pw" placeholder="Admin password" required autocomplete="current-password">
+        <button class="primary" type="submit">Sign in</button>
+      </form>
+    </div>
+
+    <!-- Dashboard View -->
+    <div id="dash" hidden>
+      <header class="admin-header">
+        <div class="brand-block">
+          <h1>UNKNOWN THOUGHTS · Admin</h1>
+          <small id="scopeLabel">Showing All Time totals</small>
+        </div>
+
+        <div class="header-controls">
+          <span class="live-pill"><span class="live-dot" aria-hidden="true"></span><span id="liveBadge">0 Live Online</span></span>
+          <select id="monthFilter" aria-label="Filter by month">
+            <option value="">All Months</option>
+          </select>
+          <button id="refreshBtn" type="button">Refresh</button>
+        </div>
+      </header>
+
+      <!-- Top Summary Cards -->
+      <section class="kpi-grid" aria-label="Summary statistics">
+        <div class="kpi-card highlight">
+          <span class="kpi-label">Live Online</span>
+          <strong class="kpi-value" id="kpiOnline">0</strong>
+          <span class="kpi-sub">Active anonymous sockets</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Total Posts</span>
+          <strong class="kpi-value" id="kpiPosts">0</strong>
+          <span class="kpi-sub">Shared thoughts</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Total Comments</span>
+          <strong class="kpi-value" id="kpiComments">0</strong>
+          <span class="kpi-sub">Anonymous replies</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Total Messages</span>
+          <strong class="kpi-value" id="kpiMessages">0</strong>
+          <span class="kpi-sub" id="kpiChatsSub">Across 0 chats</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Unique Users</span>
+          <strong class="kpi-value" id="kpiDevices">0</strong>
+          <span class="kpi-sub">Hashed device IDs</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Page Views</span>
+          <strong class="kpi-value" id="kpiViews">0</strong>
+          <span class="kpi-sub">Home + Explore + Chat</span>
+        </div>
+      </section>
+
+      <!-- Analytics Panels -->
+      <section class="analytics-grid" aria-label="Analytics breakdown">
+        <div class="panel">
+          <div class="panel-title">
+            <span>Page Views &amp; Avg Time Spent</span>
+            <small>home vs explore vs chat</small>
+          </div>
+          <div id="pageMetrics" class="metric-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">
+            <span>Top Clicked Actions</span>
+            <small>Key user interactions</small>
+          </div>
+          <div id="clickMetrics" class="metric-list"></div>
+        </div>
+      </section>
+
+      <!-- Monthly Breakdown Table -->
+      <section class="panel table-wrap" aria-label="Monthly totals">
+        <div class="panel-title">
+          <span>Monthly Breakdown</span>
+          <small>Click a row to filter</small>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Month</th>
+              <th>Posts</th>
+              <th>Comments</th>
+              <th>Chats</th>
+              <th>Messages</th>
+              <th>Page Views</th>
+              <th>Unique Users</th>
+            </tr>
+          </thead>
+          <tbody id="monthlyBody"></tbody>
+        </table>
+      </section>
+
+      <!-- Post Moderation Section -->
+      <section aria-label="Post moderation">
+        <div class="mod-head">
+          <h2>Post Moderation</h2>
+          <div class="mod-filters">
+            <select id="filter" aria-label="Filter posts">
+              <option value="">All posts</option>
+              <option value="active">active</option>
+              <option value="hidden">hidden</option>
+              <option value="reported">reported</option>
+              <option value="flagged_for_review">flagged_for_review</option>
+            </select>
+            <select id="sort" aria-label="Sort posts">
+              <option value="reports">Most reported</option>
+              <option value="new">Newest</option>
+            </select>
+          </div>
+        </div>
+        <div id="list"></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="adminToast" class="admin-toast" hidden></div>
+
+  <script>
+    const $ = s => document.querySelector(s);
+    const el = (tag, text = '', cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+    let toastTimer;
+    let pollTimer;
+    let selectedMonth = '';
+
+    function toast(msg, isErr = false) {
+      const t = $('#adminToast');
+      t.textContent = msg;
+      t.className = isErr ? 'admin-toast error' : 'admin-toast';
+      t.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { t.hidden = true; }, 3000);
+    }
+
+    function fmtDuration(sec) {
+      const s = Math.round(Number(sec) || 0);
+      if (s < 60) return `${s}s`;
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      if (m < 60) return `${m}m ${r}s`;
+      const h = Math.floor(m / 60);
+      return `${h}h ${m % 60}m`;
+    }
+
+    function fmtDate(iso) {
+      return new Date(iso).toLocaleString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit'
+      });
+    }
+
+    async function api(url, opts) {
+      const r = await fetch('/api/admin' + url, opts);
+      const d = await r.json().catch(() => ({ error: 'Request failed.' }));
+      if (!r.ok) throw new Error(d.error || 'Request failed.');
+      return d;
+    }
+
+    const postJson = (url, body) => api(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+
+    function renderMetricBar(name, rightLabel, percent) {
+      const row = el('div', '', 'metric-row');
+      const head = el('div', '', 'metric-head');
+      head.append(el('span', name, 'metric-name'), el('span', rightLabel, 'metric-val'));
+      const track = el('div', '', 'bar-track');
+      const fill = el('div', '', 'bar-fill');
+      fill.style.width = `${Math.max(percent > 0 ? 4 : 0, Math.min(100, percent))}%`;
+      track.append(fill);
+      row.append(head, track);
+      return row;
+    }
+
+    async function loadStats() {
+      const qs = selectedMonth ? `?month=${encodeURIComponent(selectedMonth)}` : '';
+      const s = await api('/stats' + qs);
+
+      $('#scopeLabel').textContent = s.selectedMonth
+        ? `Showing totals for ${s.selectedMonth}`
+        : 'Showing All Time totals';
+      $('#liveBadge').textContent = `${s.liveOnline} Live Online`;
+      $('#kpiOnline').textContent = s.liveOnline;
+      $('#kpiPosts').textContent = s.totalPosts;
+      $('#kpiComments').textContent = s.totalComments;
+      $('#kpiMessages').textContent = s.totalMessages;
+      $('#kpiChatsSub').textContent = `Across ${s.totalChats} ${s.totalChats === 1 ? 'chat' : 'chats'}`;
+      $('#kpiDevices').textContent = s.uniqueDevices;
+      $('#kpiViews').textContent = s.totalPageviews;
+
+      // Sync month filter options without losing selection
+      const sel = $('#monthFilter');
+      const currentVal = selectedMonth;
+      sel.replaceChildren(new Option('All Months', ''));
+      for (const m of s.availableMonths || []) sel.append(new Option(m, m));
+      sel.value = currentVal;
+
+      // Page Views & Avg Time Spent
+      const pages = ['home', 'explore', 'chat'];
+      const maxViews = Math.max(1, ...pages.map(p => s.pageviewsByPage?.[p] || 0));
+      $('#pageMetrics').replaceChildren(...pages.map(p => {
+        const views = s.pageviewsByPage?.[p] || 0;
+        const avg = s.avgTimeByPage?.[p] || 0;
+        return renderMetricBar(p, `${views} views · avg ${fmtDuration(avg)}`, (views / maxViews) * 100);
+      }));
+
+      // Top Clicks
+      const clicks = s.topClicks || [];
+      if (!clicks.length) {
+        $('#clickMetrics').replaceChildren(el('p', 'No click events recorded yet.', 'empty-note'));
+      } else {
+        const maxClicks = Math.max(1, ...clicks.map(c => c.count));
+        $('#clickMetrics').replaceChildren(...clicks.map(c =>
+          renderMetricBar(c.label, `${c.count} clicks`, (c.count / maxClicks) * 100)
+        ));
+      }
+
+      // Monthly Breakdown
+      const tbody = $('#monthlyBody');
+      if (!s.monthlyBreakdown?.length) {
+        const tr = el('tr');
+        const td = el('td', 'No monthly data yet.');
+        td.colSpan = 7;
+        tr.append(td);
+        tbody.replaceChildren(tr);
+      } else {
+        tbody.replaceChildren(...s.monthlyBreakdown.map(row => {
+          const tr = el('tr', '', row.month === selectedMonth ? 'selected' : '');
+          tr.append(
+            el('td', row.month),
+            el('td', String(row.posts)),
+            el('td', String(row.comments)),
+            el('td', String(row.chats)),
+            el('td', String(row.messages)),
+            el('td', String(row.pageviews)),
+            el('td', String(row.uniqueDevices))
+          );
+          tr.onclick = () => {
+            selectedMonth = selectedMonth === row.month ? '' : row.month;
+            loadStats().catch(e => toast(e.message, true));
+          };
+          return tr;
+        }));
+      }
+    }
+
+    async function loadPosts() {
+      const posts = await api(`/posts?filter=${encodeURIComponent($('#filter').value)}&sort=${encodeURIComponent($('#sort').value)}`);
+      const container = $('#list');
+      if (!posts.length) {
+        container.replaceChildren(el('div', 'No posts match this filter.', 'panel empty-note'));
+        return;
+      }
+
+      container.replaceChildren(...posts.map(p => {
+        const card = el('article', '', 'admin-post');
+
+        const meta = el('div', '', 'admin-post-meta');
+        meta.append(
+          el('span', p.status, `pill ${p.status}`),
+          el('span', `${p.reportCount} ${p.reportCount === 1 ? 'report' : 'reports'}`, p.reportCount > 0 ? 'pill reported' : 'pill'),
+          el('span', fmtDate(p.createdAt))
+        );
+
+        const body = el('p', p.content, 'text');
+
+        // Moderation controls
+        const controls = el('div', '', 'mod-controls');
+        const warn = el('textarea');
+        warn.placeholder = 'Warning message to author (optional)';
+        const ban = el('select');
+        ban.append(new Option('No mute', 0), new Option('Mute 24 hours', 24), new Option('Mute 7 days', 168));
+        const delPostBtn = el('button', 'Delete post + send warning', 'danger');
+        delPostBtn.type = 'button';
+        delPostBtn.onclick = async () => {
+          if (!confirm('Delete this post and all its comments?')) return;
+          try {
+            await postJson(`/posts/${p._id}/delete`, { warning: warn.value, banHours: ban.value });
+            toast('Post deleted.');
+            await Promise.all([loadPosts(), loadStats()]);
+          } catch (e) {
+            toast(e.message, true);
+          }
+        };
+        controls.append(warn, ban, delPostBtn);
+
+        // Expandable comments section
+        let commentCount = p.commentCount || 0;
+        const toggleRow = el('div', '', 'comments-toggle-row');
+        const toggleBtn = el('button', `Comments (${commentCount})`, 'outline');
+        toggleBtn.type = 'button';
+        const commentsBox = el('div', '', 'admin-comments');
+        commentsBox.hidden = true;
+
+        const renderPostComments = async () => {
+          commentsBox.replaceChildren(el('p', 'Loading comments...', 'empty-note'));
+          try {
+            const list = await api(`/posts/${p._id}/comments`);
+            commentCount = list.length;
+            toggleBtn.textContent = `Comments (${commentCount})`;
+            if (!list.length) {
+              commentsBox.replaceChildren(el('p', 'No comments on this post.', 'empty-note'));
+              return;
+            }
+            commentsBox.replaceChildren(...list.map(c => {
+              const row = el('div', '', 'admin-comment-item');
+              const cBody = el('div', '', 'admin-comment-body');
+              cBody.append(el('small', `Unknown · ${fmtDate(c.createdAt)}`), el('p', c.content, 'text'));
+              const delBtn = el('button', 'Delete', 'danger');
+              delBtn.type = 'button';
+              delBtn.onclick = async () => {
+                if (!confirm('Delete this comment?')) return;
+                try {
+                  await api(`/comments/${c._id}`, { method: 'DELETE' });
+                  toast('Comment deleted.');
+                  await renderPostComments();
+                  await loadStats();
+                } catch (e) {
+                  toast(e.message, true);
+                }
+              };
+              row.append(cBody, delBtn);
+              return row;
+            }));
+          } catch (e) {
+            commentsBox.replaceChildren(el('p', e.message, 'empty-note'));
+          }
+        };
+
+        toggleBtn.onclick = () => {
+          const willOpen = commentsBox.hidden;
+          commentsBox.hidden = !willOpen;
+          if (willOpen) renderPostComments();
+        };
+
+        toggleRow.append(toggleBtn);
+        card.append(meta, body, controls, toggleRow, commentsBox);
+        return card;
+      }));
+    }
+
+    async function loadAll() {
+      await Promise.all([loadStats(), loadPosts()]);
+      $('#loginWrap').hidden = true;
+      $('#dash').hidden = false;
+      if (!pollTimer) {
+        pollTimer = setInterval(() => {
+          if (!$('#dash').hidden) loadStats().catch(() => {});
+        }, 15000);
+      }
+    }
+
+    $('#login').onsubmit = async e => {
+      e.preventDefault();
+      try {
+        await postJson('/login', { password: $('#pw').value });
+        $('#pw').value = '';
+        await loadAll();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+
+    $('#monthFilter').onchange = () => {
+      selectedMonth = $('#monthFilter').value;
+      loadStats().catch(e => toast(e.message, true));
+    };
+    $('#refreshBtn').onclick = () => loadAll().then(() => toast('Dashboard refreshed.')).catch(e => toast(e.message, true));
+    $('#filter').onchange = $('#sort').onchange = () => loadPosts().catch(e => toast(e.message, true));
+
+    loadAll().catch(() => {});
+  </script>
+</body>
+</html>

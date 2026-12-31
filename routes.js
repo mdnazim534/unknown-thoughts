@@ -1,12 +1,15 @@
 const router = require('express').Router();
+const { createHash } = require('crypto');
 const { isValidObjectId } = require('mongoose');
 const rateLimit = require('express-rate-limit');
-const { Post, Comment, MessageRequest: Req, ChatRoom, Warning } = require('./models');
+const { Post, Comment, MessageRequest: Req, ChatRoom, Warning, AnalyticsEvent } = require('./models');
 const { check } = require('./identity');
 const limit = (n, min) => rateLimit({ windowMs: min * 6e4, limit: n, message: { error: 'Too many attempts. Please wait a few minutes.' } });
-const posts = limit(5, 10), actions = limit(40, 10), reports = limit(10, 60);
+const posts = limit(5, 10), actions = limit(40, 10), reports = limit(10, 60), analyticsLimit = limit(120, 1);
 const clean = v => String(v ?? '').trim();
 const fail = (res, error, code = 400) => res.status(code).json({ error });
+const hashDevice = token => createHash('sha256').update(String(token || '')).digest('hex').slice(0, 24);
+const currentMonthKey = () => new Date().toISOString().slice(0, 7);
 router.param('id', async (req, res, next, id) => {
   req.post = isValidObjectId(id) && await Post.findOne({ _id: id, status: 'active' });
   req.post ? next() : fail(res, 'This thought is no longer available.', 404);
@@ -97,5 +100,28 @@ router.get('/check-warnings', async (req, res) => {
 router.post('/warnings/:wid/read', async (req, res) => {
   if (isValidObjectId(req.params.wid)) await Warning.updateOne({ _id: req.params.wid, targetToken: req.token }, { isRead: true });
   res.json({ ok: true });
+});
+router.post('/analytics/track', analyticsLimit, async (req, res) => {
+  const type = clean(req.body?.type);
+  const page = clean(req.body?.page);
+  if (!['pageview', 'click', 'time_spent'].includes(type) || !['home', 'explore', 'chat'].includes(page)) {
+    return fail(res, 'Invalid analytics event.');
+  }
+  const label = clean(req.body?.label).slice(0, 60);
+  let durationSeconds = 0;
+  if (type === 'time_spent') {
+    const raw = Number(req.body?.durationSeconds);
+    if (!Number.isFinite(raw) || raw < 1) return res.json({ ok: true, ignored: true });
+    durationSeconds = Math.min(7200, Math.round(raw * 10) / 10);
+  }
+  await AnalyticsEvent.create({
+    type,
+    page,
+    label,
+    durationSeconds,
+    deviceHash: hashDevice(req.token),
+    monthKey: currentMonthKey()
+  });
+  res.status(201).json({ ok: true });
 });
 module.exports = router;
